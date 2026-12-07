@@ -61,6 +61,7 @@ let accessToken    = DEFAULT_TOKEN;
 let map            = null;
 let viewer         = null;
 let activeImageId  = null;
+let imageDataRequestId = 0;
 let suppressFlyTo      = false;
 let lastClickedLngLat  = null;
 let coneMarker     = null;
@@ -331,6 +332,7 @@ function applyToken() {
   const val = tokenInput.value.trim();
   if (!val) { setStatus('error', 'Token cannot be empty'); return; }
   accessToken = val;
+  imageDataRequestId++;
   tokenGroup.classList.add('collapsed');
   tokenInput.value = '';
   if (viewer) { viewer.remove(); viewer = null; }
@@ -1011,6 +1013,9 @@ function updateZoomHint() {
 function openImageInViewer(imageId) {
   if (!imageId || imageId === 'undefined' || imageId === 'null' || imageId === '0') return;
 
+  if (String(imageId) !== String(activeImageId)) {
+    imageDataRequestId++;
+  }
   setStatus('loading', 'Loading image…');
   showViewer(imageId);
 
@@ -1134,21 +1139,29 @@ function initViewer(initialImageId) {
 // ─── Fetch all API data for an image ─────────────────────────────────────────
 
 async function fetchImageData(imageId) {
-  // Run all three fetches in parallel
+  const requestId = ++imageDataRequestId;
+
+  // Run image metadata and detections in parallel.
   await Promise.all([
-    fetchImageEntity(imageId),
-    fetchDetections(imageId),
+    fetchImageEntity(imageId, requestId),
+    fetchDetections(imageId, requestId),
   ]);
   // Sequence fetch depends on sequence_id from image entity — handled inside fetchImageEntity
 }
 
-async function fetchImageEntity(imageId) {
+function isCurrentImageDataRequest(imageId, requestId) {
+  return requestId === imageDataRequestId &&
+    String(activeImageId) === String(imageId);
+}
+
+async function fetchImageEntity(imageId, requestId) {
   const fields = 'id,captured_at,compass_angle,is_pano,thumb_256_url,sequence,creator';
   const url = `${GRAPH_URL}/${imageId}?fields=${fields}&access_token=${accessToken}`;
   document.getElementById('info-api-url').textContent = `graph.mapillary.com/${imageId}?fields=${fields.split(',').slice(0,3).join(',')}…`;
 
   try {
     const data = await apiFetch(url, 'Entity', 'Image entity');
+    if (!isCurrentImageDataRequest(imageId, requestId)) return;
     if (!data) return;
 
     const infoContent = document.getElementById('info-content');
@@ -1169,19 +1182,21 @@ async function fetchImageEntity(imageId) {
     updateAttribution(creatorUsername, capturedDate, imageId);
 
     // Now fetch sequence
-    if (data.sequence) fetchSequence(data.sequence, imageId);
+    if (data.sequence) fetchSequence(data.sequence, imageId, requestId);
   } catch (err) {
+    if (!isCurrentImageDataRequest(imageId, requestId)) return;
     console.warn('Image entity fetch failed:', err);
     // Clear the loading state so the bar doesn't stay stuck
     updateAttribution(null, null, imageId);
   }
 }
-async function fetchDetections(imageId) {
+async function fetchDetections(imageId, requestId) {
   const url = `${GRAPH_URL}/${imageId}/detections?fields=id,value,created_at&limit=50&access_token=${accessToken}`;
   document.getElementById('detections-api-url').textContent = `graph.mapillary.com/${imageId}/detections`;
 
   try {
     const data = await apiFetch(url, 'Entity', 'Detections');
+    if (!isCurrentImageDataRequest(imageId, requestId)) return;
     if (!data || !data.data) return;
 
     const container = document.getElementById('detections-content');
@@ -1201,16 +1216,18 @@ async function fetchDetections(imageId) {
       container.appendChild(item);
     });
   } catch (err) {
+    if (!isCurrentImageDataRequest(imageId, requestId)) return;
     console.warn('Detections fetch failed:', err);
   }
 }
 
-async function fetchSequence(sequenceId, currentImageId) {
+async function fetchSequence(sequenceId, currentImageId, requestId) {
   const url = `${GRAPH_URL}/image_ids?sequence_id=${sequenceId}&access_token=${accessToken}`;
   document.getElementById('sequence-api-url').textContent = `graph.mapillary.com/image_ids?sequence_id=${sequenceId.slice(0,12)}…`;
 
   try {
     const data = await apiFetch(url, 'Entity', 'Sequence');
+    if (!isCurrentImageDataRequest(currentImageId, requestId)) return;
     if (!data || !data.data) return;
 
     const container = document.getElementById('sequence-content');
@@ -1242,6 +1259,7 @@ async function fetchSequence(sequenceId, currentImageId) {
     const activeRow = container.querySelector('.active-seq-img');
     if (activeRow) setTimeout(() => activeRow.scrollIntoView({ block: 'nearest' }), 100);
   } catch (err) {
+    if (!isCurrentImageDataRequest(currentImageId, requestId)) return;
     console.warn('Sequence fetch failed:', err);
   }
 }
@@ -1358,6 +1376,7 @@ function updateConeMarker(lng, lat, compassAngle) {
 // ─── Close viewer ─────────────────────────────────────────────────────────────
 
 closeBtn.addEventListener('click', () => {
+  imageDataRequestId++;
   mainContent.classList.remove('viewer-open');
   placeholder.classList.remove('hidden');
   infoBar.classList.add('hidden');
@@ -1400,16 +1419,26 @@ window.addEventListener('resize', () => {
   let debounceTimer = null;
   let activeIndex   = -1;
   let lastResults   = [];
+  let suggestionsRequestId = 0;
+  let locationSearchRequestId = 0;
 
   geocoderInput.addEventListener('input', () => {
     const q = geocoderInput.value.trim();
     geocoderClear.classList.toggle('hidden', q.length === 0);
-    if (q.length < 2) { hideSuggestions(); return; }
     clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => fetchSuggestions(q), 300);
+    hideSuggestions();
+    locationSearchRequestId++;
+    if (q.length < 2) return;
+    const requestId = ++suggestionsRequestId;
+    debounceTimer = setTimeout(
+      () => fetchSuggestions(q, false, requestId),
+      300
+    );
   });
 
   geocoderClear.addEventListener('click', () => {
+    clearTimeout(debounceTimer);
+    locationSearchRequestId++;
     geocoderInput.value = '';
     geocoderClear.classList.add('hidden');
     hideSuggestions();
@@ -1450,16 +1479,28 @@ window.addEventListener('resize', () => {
     });
   }
 
-  async function fetchSuggestions(query, flyToFirst = false) {
+  async function fetchSuggestions(
+    query,
+    flyToFirst = false,
+    requestId = ++suggestionsRequestId
+  ) {
     try {
       const url  = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=6&addressdetails=1`;
       const res  = await fetch(url, { headers: { 'Accept-Language': 'en' } });
       const data = await res.json();
+      if (
+        requestId !== suggestionsRequestId ||
+        query !== geocoderInput.value.trim()
+      ) return;
       lastResults  = data;
       activeIndex  = -1;
       if (flyToFirst && data.length > 0) { selectResult(data[0]); return; }
       renderSuggestions(data);
     } catch (err) {
+      if (
+        requestId !== suggestionsRequestId ||
+        query !== geocoderInput.value.trim()
+      ) return;
       console.warn('Geocoder error:', err);
     }
   }
@@ -1486,6 +1527,7 @@ window.addEventListener('resize', () => {
   }
 
   function selectResult(result) {
+    const requestId = ++locationSearchRequestId;
     geocoderInput.value = result.display_name.split(', ').slice(0, 2).join(', ');
     geocoderClear.classList.remove('hidden');
     hideSuggestions();
@@ -1507,21 +1549,34 @@ window.addEventListener('resize', () => {
     }
     // Wait for the map to finish flying AND tiles to fully render before querying features
     function waitForIdleThenOpen() {
-      map.once('idle', () => openNearestImage(lng, lat));
+      if (requestId !== locationSearchRequestId) return;
+      map.once('idle', () => {
+        if (requestId === locationSearchRequestId) {
+          openNearestImage(lng, lat, requestId);
+        }
+      });
     }
     setTimeout(waitForIdleThenOpen, ANIM_MS + 50);
   }
 
-  async function openNearestImage(lng, lat) {
+  async function openNearestImage(lng, lat, requestId) {
     const url = `${GRAPH_URL}/images?fields=id&lat=${lat}&lng=${lng}&radius=50&limit=1&access_token=${accessToken}`;
-    const json = await apiFetch(url, 'Geocoder', 'Radius search');
-    const img = json && json.data && json.data[0];
-    if (img) openImageInViewer(String(img.id));
+    try {
+      const json = await apiFetch(url, 'Geocoder', 'Radius search');
+      if (requestId !== locationSearchRequestId) return;
+      const img = json && json.data && json.data[0];
+      if (img) openImageInViewer(String(img.id));
+    } catch (err) {
+      if (requestId !== locationSearchRequestId) return;
+      console.warn('Radius search failed:', err);
+    }
   }
 
   function hideSuggestions() {
+    suggestionsRequestId++;
     suggestionsList.classList.remove('visible');
     suggestionsList.innerHTML = '';
+    lastResults = [];
     activeIndex = -1;
   }
 })();
