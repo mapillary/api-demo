@@ -74,7 +74,7 @@ This project uses **zero build tools** and **no frameworks**. Everything runs di
 | Vanilla JavaScript | ES2020+ | Application logic |
 | [MapLibre GL JS](https://maplibre.org/) | 4.7.1 | Interactive map rendering |
 | [MapillaryJS](https://mapillary.github.io/mapillary-js/) | 4.1.2 | Street-level image viewer |
-| [Flatpickr](https://flatpickr.js.org/) | Latest | Date picker for filters |
+| [Flatpickr](https://flatpickr.js.org/) | 4.6.13 | Date picker for filters |
 | [OpenFreeMap](https://openfreemap.org/) | — | Base map tiles |
 | [Nominatim](https://nominatim.org/) | — | Geocoding search |
 
