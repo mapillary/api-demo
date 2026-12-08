@@ -1426,9 +1426,13 @@ window.addEventListener('resize', () => {
     const q = geocoderInput.value.trim();
     geocoderClear.classList.toggle('hidden', q.length === 0);
     clearTimeout(debounceTimer);
-    hideSuggestions();
     locationSearchRequestId++;
-    if (q.length < 2) return;
+    if (q.length < 2) {
+      hideSuggestions();
+      return;
+    }
+    activeIndex = -1;
+    updateActive(suggestionsList.querySelectorAll('li'));
     const requestId = ++suggestionsRequestId;
     debounceTimer = setTimeout(
       () => fetchSuggestions(q, false, requestId),

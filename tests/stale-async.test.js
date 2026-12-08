@@ -162,6 +162,15 @@ test('ignores older geocoder and image responses', async () => {
   const input = document.getElementById('geocoder-input');
   const suggestions = document.getElementById('geocoder-suggestions');
 
+  input.value = 'initial';
+  fire(input, 'input');
+  runTimer(timers, 300);
+  await flushPromises();
+  resolveFetch(pendingFetch.shift(), [
+    { display_name: 'Existing Result, City' },
+  ]);
+  await flushPromises();
+
   input.value = 'older';
   fire(input, 'input');
   runTimer(timers, 300);
@@ -170,6 +179,8 @@ test('ignores older geocoder and image responses', async () => {
 
   input.value = 'newer';
   fire(input, 'input');
+  assert.equal(suggestions.classList.contains('visible'), true);
+  assert.match(suggestions.children[0].innerHTML, /Existing Result/);
   runTimer(timers, 300);
   await flushPromises();
   const newerSuggestion = pendingFetch.shift();
