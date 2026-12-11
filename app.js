@@ -1102,11 +1102,18 @@ function initViewer(initialImageId) {
 
     // Use the tile feature's exact coordinate so the cone is pixel-perfect on the orange circle.
     // Query after a short delay to let MapLibre render the filtered feature.
-    const compassAngle = img.compassAngle || 0;
+    // Always use the SfM computed compass angle. Images without one (not yet
+    // processed) get no cone rather than a raw EXIF heading.
+    const compassAngle = img.computedCompassAngle;
+    const hasComputedAngle = compassAngle != null;
     const fallbackLngLat = img.lngLat || img.originalLngLat || lastClickedLngLat;
-    if (fallbackLngLat) updateConeMarker(fallbackLngLat.lng, fallbackLngLat.lat, compassAngle);
+    if (!hasComputedAngle) {
+      if (coneMarker) { coneMarker.remove(); coneMarker = null; }
+    } else if (fallbackLngLat) {
+      updateConeMarker(fallbackLngLat.lng, fallbackLngLat.lat, compassAngle);
+    }
     setTimeout(() => {
-      if (!map || activeImageId !== img.id) return;
+      if (!map || activeImageId !== img.id || !hasComputedAngle) return;
       const features = map.querySourceFeatures(SOURCE_ID, {
         sourceLayer: 'image',
         filter: ['==', ['to-string', ['get', 'id']], String(img.id)],
@@ -1155,7 +1162,8 @@ function isCurrentImageDataRequest(imageId, requestId) {
 }
 
 async function fetchImageEntity(imageId, requestId) {
-  const fields = 'id,captured_at,compass_angle,is_pano,thumb_256_url,sequence,creator';
+  const fields = 'id,captured_at,computed_compass_angle,is_pano,' +
+    'thumb_256_url,sequence,creator';
   const url = `${GRAPH_URL}/${imageId}?fields=${fields}&access_token=${accessToken}`;
   document.getElementById('info-api-url').textContent = `graph.mapillary.com/${imageId}?fields=${fields.split(',').slice(0,3).join(',')}…`;
 
@@ -1171,7 +1179,8 @@ async function fetchImageEntity(imageId, requestId) {
     renderInfoGrid(infoContent, {
       id:             data.id,
       captured_at:    capturedDate || 'n/a',
-      compass_angle:  data.compass_angle != null ? Math.round(data.compass_angle) + '°' : 'n/a',
+      computed_compass_angle: data.computed_compass_angle != null ?
+        Math.round(data.computed_compass_angle) + '°' : 'n/a',
       is_pano:        data.is_pano != null ? String(data.is_pano) : 'n/a',
       creator:        creatorUsername || 'n/a',
       sequence:       data.sequence || 'n/a',
@@ -1270,7 +1279,7 @@ function renderInfoGrid(container, fields, imageId) {
     id: 'val-green',
     sequence_id: 'val-blue',
     is_pano: 'val-orange',
-    compass_angle: 'val-orange',
+    computed_compass_angle: 'val-orange',
   };
   Object.entries(fields).forEach(([k, v]) => {
     const keyEl = document.createElement('div');
